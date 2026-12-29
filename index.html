@@ -16,8 +16,7 @@ header p{margin:4px 0 0;color:#dfe3f7}
 main{max-width:620px;margin:-190px auto 0;padding:0 16px 40px}
 .wheel{position:relative;max-width:360px;margin:auto}
 .wheel:before{content:"";position:absolute;left:calc(50% - 16px);top:-8px;border:16px solid transparent;border-top:32px solid var(--emas);z-index:1;filter:drop-shadow(0 2px 2px #0008)}
-canvas{width:100%;display:block;border-radius:50%;border:8px solid var(--emas);box-shadow:0 14px 34px #10163a55;transition:transform 5s cubic-bezier(.12,.7,.1,1)}
-@media(prefers-reduced-motion:reduce){canvas{transition:none}}
+canvas{width:100%;display:block;border-radius:50%;border:8px solid var(--emas);box-shadow:0 14px 34px #10163a55}
 #hasil{text-align:center;font:400 1.6rem Marcellus,serif;margin:16px 0;min-height:1.6em}
 button,input{font:inherit;min-height:44px;border-radius:10px;border:1px solid var(--line);padding:8px 14px;background:var(--card);color:var(--ink)}
 button{cursor:pointer}button:hover{border-color:var(--emas)}button:disabled{opacity:.5}
@@ -77,9 +76,9 @@ li[hidden]{display:none}
 </div>
 </main>
 <script>
-const API = 'https://script.google.com/macros/s/AKfycbxpKnEI6FY9NeJaIt7zmr2N0lIxoNSdN5byg8r7wKfT5xAgfeM_LkTfQGmkUglUvIUN/exec';
+const API = 'https://script.google.com/macros/s/AKfycby3h2N1zISCjN0W-upyDz-8giAhjU8DXv06ygUVDPVmNvwp6j4P57Aty1v0R_1FIn0P/exec';
 const $ = id => document.getElementById(id);
-let data = {anggota:[], riwayat:[]}, pin = '', sibuk = false, rot = 0;
+let data = {anggota:[], riwayat:[]}, pin = '', sibuk = false;
 
 function el(tag, text, props) {
   return Object.assign(document.createElement(tag), {textContent: text || ''}, props);
@@ -140,6 +139,9 @@ function tampil() {
     const li = el('li');
     li.append(el('span', `${r.aksi}: ${r.nama}${r.giliran ? ' (giliran ' + r.giliran + ')' : ''}`),
       el('small', new Date(r.waktu).toLocaleString('id-ID')));
+    if (r.video) li.append(
+      el('a', 'Tonton', {href:r.video, target:'_blank', rel:'noopener'}),
+      el('button', 'Bagikan', {onclick:() => bagikan(r)}));
     return li;
   }));
   ['urutan', 'belum', 'riwayat'].forEach(halaman);
@@ -168,13 +170,59 @@ function halaman(id) {
   ]));
 }
 
+async function bagikan(r) {
+  const teks = `Hasil spin arisan: ${r.nama}, giliran ke-${r.giliran}`;
+  try {
+    if (navigator.share) await navigator.share({title:'Arisan', text:teks, url:r.video});
+    else { await navigator.clipboard.writeText(teks + ' ' + r.video); alert('Link video disalin.'); }
+  } catch (e) { if (e.name !== 'AbortError') prompt('Salin link ini', r.video); }
+}
+
+// Putar roda di layar sambil merekam salinannya ke video
+async function putar(sudut, teks) {
+  const k = el('canvas', '', {width:720, height:860}), c = k.getContext('2d');
+  const waktu = new Date().toLocaleString('id-ID');
+  const lukis = (deg, akhir) => {
+    c.fillStyle = '#1f2a5c'; c.fillRect(0,0,720,860);
+    c.fillStyle = '#fff'; c.textAlign = 'center';
+    c.font = '48px Marcellus, serif'; c.fillText('Arisan', 360, 65);
+    c.font = '22px Figtree, sans-serif'; c.fillText(waktu, 360, 100);
+    c.save(); c.translate(360,430); c.rotate(deg*Math.PI/180); c.drawImage($('roda'), -300, -300); c.restore();
+    c.fillStyle = '#e3b552';
+    c.beginPath(); c.moveTo(335,115); c.lineTo(385,115); c.lineTo(360,165); c.fill();
+    c.font = '36px Marcellus, serif';
+    c.fillText(akhir ? teks : 'Memutar…', 360, 800, 680);
+  };
+  lukis(0);
+  let rek; const potongan = [];
+  if (window.MediaRecorder && k.captureStream) {
+    const mimeType = ['video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    rek = new MediaRecorder(k.captureStream(30), {mimeType, videoBitsPerSecond:1500000});
+    rek.ondataavailable = e => potongan.push(e.data);
+    rek.start();
+  }
+  await new Promise(selesai => {
+    const mulai = performance.now();
+    const langkah = t => {
+      const p = Math.min(Math.max((t - mulai)/5000, 0), 1), deg = sudut*(1 - Math.pow(1-p, 4));
+      $('roda').style.transform = `rotate(${deg}deg)`;
+      lukis(deg);
+      p < 1 ? requestAnimationFrame(langkah) : selesai();
+    };
+    requestAnimationFrame(langkah);
+  });
+  const tahan = setInterval(() => lukis(sudut, true), 100);
+  await new Promise(r => setTimeout(r, 2500));
+  clearInterval(tahan);
+  if (!rek) return null;
+  await new Promise(r => { rek.onstop = r; rek.stop(); });
+  return new Blob(potongan, {type:rek.mimeType});
+}
+
 function segarkanRoda() {
   const belum = data.anggota.filter(m => !m.giliran);
-  $('roda').style.transition = 'none';
-  $('roda').style.transform = 'none'; rot = 0;
+  $('roda').style.transform = 'none'; 
   gambar(belum);
-  $('roda').offsetHeight;
-  $('roda').style.transition = '';
 }
 
 async function muat() {
@@ -201,14 +249,13 @@ async function kirim(aksi, isi = {}) {
       segarkanRoda(); gambar(j.calon);
       $('hasil').textContent = 'Memutar…';
       const i = j.calon.findIndex(x => x.id === j.pemenang);
-      rot = 1800 + 360 - (i+.5)*360/j.calon.length;
-      $('roda').style.transform = `rotate(${rot}deg)`;
-      await new Promise(r => setTimeout(r, 5200));
       const w = j.data.anggota.find(x => x.id === j.pemenang);
+      j.video = await putar(1800 + 360 - (i+.5)*360/j.calon.length, `${w.nama} mendapat giliran ke-${w.giliran}`);
       $('hasil').textContent = `${w.nama} mendapat giliran ke-${w.giliran}`;
       data = j.data; tampil();
     } else {
-      data = j.data; tampil(); segarkanRoda(); $('hasil').textContent = '';
+      data = j.data; tampil();
+      if (aksi !== 'video') { segarkanRoda(); $('hasil').textContent = ''; }
     }
   } catch (e) { alert(e.message || 'Gagal menyimpan.'); }
   sibuk = false; $('spin').disabled = false;
@@ -244,7 +291,24 @@ $('masuk').onclick = () => {
   document.body.classList.toggle('admin', !!pin);
   $('masuk').textContent = pin ? 'Keluar admin' : 'Masuk admin';
 };
-$('spin').onclick = () => kirim('spin');
+$('spin').onclick = async () => {
+  const j = await kirim('spin');
+  if (!j) return;
+  if (!j.video) return alert('Browser ini tidak bisa merekam video. Hasil spin tetap tersimpan.');
+  const teks = $('hasil').textContent, mime = j.video.type.split(';')[0];
+  $('hasil').textContent = 'Mengunggah video…';
+  const isi = await new Promise(r => {
+    const f = new FileReader();
+    f.onload = () => r(f.result.split(',')[1]);
+    f.readAsDataURL(j.video);
+  });
+  if (!await kirim('video', {spinId:j.spinId, mime, isi})) {
+    const url = URL.createObjectURL(j.video);
+    el('a', '', {href:url, download:'spin-arisan.' + (mime === 'video/mp4' ? 'mp4' : 'webm')}).click();
+    alert('Video gagal diunggah, jadi disimpan ke perangkat ini.');
+  }
+  $('hasil').textContent = teks;
+};
 $('reset').onclick = () => confirm('Kosongkan semua giliran? Riwayat tetap tersimpan.') && kirim('reset');
 $('form').onsubmit = e => {
   e.preventDefault();
