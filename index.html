@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arisan</title>
+<link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f5fa;--card:#fff;--ink:#1b2142;--muted:#565d7e;--line:#dcdfec;--nila:#1f2a5c;--emas:#e3b552;--plum:#8c2f62}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1228;--card:#1a1e3d;--ink:#eef0fb;--muted:#b0b6d6;--line:#333961;--nila:#283474;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Figtree,system-ui,sans-serif}
+header{background:var(--nila);color:#fff;text-align:center;padding:24px 16px 210px;border-bottom:4px solid var(--emas)}
+h1{font:400 2.8rem/1.2 Marcellus,Georgia,serif;margin:0}
+header p{margin:4px 0 0;color:#dfe3f7}
+main{max-width:620px;margin:-190px auto 0;padding:0 16px 40px}
+.wheel{position:relative;max-width:360px;margin:auto}
+.wheel:before{content:"";position:absolute;left:calc(50% - 16px);top:-8px;border:16px solid transparent;border-top:32px solid var(--emas);z-index:1;filter:drop-shadow(0 2px 2px #0008)}
+canvas{width:100%;display:block;border-radius:50%;border:8px solid var(--emas);box-shadow:0 14px 34px #10163a55;transition:transform 5s cubic-bezier(.12,.7,.1,1)}
+@media(prefers-reduced-motion:reduce){canvas{transition:none}}
+#hasil{text-align:center;font:400 1.6rem Marcellus,serif;margin:16px 0;min-height:1.6em}
+button,input{font:inherit;min-height:44px;border-radius:10px;border:1px solid var(--line);padding:8px 14px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}button:hover{border-color:var(--emas)}button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--emas);outline-offset:2px}
+.utama{background:var(--plum);border-color:var(--plum);color:#fff;font-weight:600;padding-inline:32px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row input{flex:1;min-width:0}
+.tengah{justify-content:center}
+progress{width:100%;height:8px;accent-color:var(--plum)}
+nav{display:flex;gap:4px;margin:24px 0 12px;border-bottom:1px solid var(--line)}
+nav button{flex:1;border:0;border-bottom:3px solid transparent;border-radius:0;background:none}
+nav button[aria-pressed=true]{border-color:var(--emas);font-weight:600}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 16px}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}
+li:last-child{border:0}
+li span{flex:1;min-width:140px;overflow-wrap:anywhere}
+li b{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--emas);color:#1b2142}
+#form{margin:8px 0}
+small{color:var(--muted)}
+body:not(.admin) .adm{display:none}
+</style>
+</head>
+<body>
+<header><h1>Arisan</h1><p id="ringkas">Giliran yang adil dan terbuka</p></header>
+<main>
+<div class="wheel"><canvas id="roda" width="600" height="600" aria-label="Roda arisan"></canvas></div>
+<p id="hasil" aria-live="polite">Memuat data…</p>
+<div class="row tengah">
+  <button class="utama adm" id="spin">Putar roda</button>
+  <button id="masuk">Masuk admin</button>
+  <button class="adm" id="reset">Mulai putaran baru</button>
+</div>
+<p><progress id="maju" max="1" value="0" aria-label="Kemajuan putaran"></progress></p>
+<nav aria-label="Pilih daftar">
+  <button data-tab="t1" aria-pressed="true">Urutan</button>
+  <button data-tab="t2" aria-pressed="false">Menunggu</button>
+  <button data-tab="t3" aria-pressed="false">Riwayat</button>
+</nav>
+<section id="t1" aria-label="Urutan giliran"><ul id="urutan"></ul></section>
+<section id="t2" aria-label="Belum mendapat giliran" hidden>
+  <form class="row adm" id="form"><input id="nama" aria-label="Nama anggota" placeholder="Nama anggota" maxlength="50" required><button>Tambah</button></form>
+  <ul id="belum"></ul>
+</section>
+<section id="t3" aria-label="Riwayat" hidden><ul id="riwayat"></ul></section>
+</main>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbw03BvHiiLvmRYG8pPnlQZAdiTIOQhxKBtqSFlENDTosLSrLJmU-7yn6mTFcLxBvhzC/exec';
+const $ = id => document.getElementById(id);
+let data = {anggota:[], riwayat:[]}, pin = '', sibuk = false, rot = 0;
+
+function el(tag, text, props) {
+  return Object.assign(document.createElement(tag), {textContent: text || ''}, props);
+}
+
+function gambar(list) {
+  const c = $('roda').getContext('2d'), n = list.length || 1, a = 2*Math.PI/n;
+  c.clearRect(0,0,600,600);
+  for (let i = 0; i < n; i++) {
+    const s = -Math.PI/2 + i*a;
+    c.beginPath(); c.moveTo(300,300); c.arc(300,300,292,s,s+a);
+    c.fillStyle = ['#1f2a5c','#8c2f62','#8a6414','#1d6670'][(i === n-1 && n%4 === 1) ? 1 : i%4];
+    c.fill();
+    if (list[i]) {
+      c.save(); c.translate(300,300); c.rotate(s+a/2);
+      c.fillStyle = '#fff'; c.textAlign = 'right'; c.textBaseline = 'middle';
+      c.font = `600 ${n > 20 ? 16 : 26}px Figtree, sans-serif`;
+      c.fillText(list[i].nama.slice(0,16), 275, 0); c.restore();
+    }
+  }
+}
+
+function tombol(li, label, fn) {
+  li.append(el('button', label, {className:'adm', onclick:fn, ariaLabel: label === '↑' ? 'Naikkan urutan' : label === '↓' ? 'Turunkan urutan' : label}));
+}
+
+function tampil() {
+  const urut = data.anggota.filter(m => m.giliran).sort((a,b) => a.giliran-b.giliran);
+  const belum = data.anggota.filter(m => !m.giliran);
+  for (const [id, list] of [['urutan', urut], ['belum', belum]]) {
+    $(id).replaceChildren(...list.map(m => {
+      const li = el('li');
+      if (m.giliran) li.append(el('b', m.giliran + '.'));
+      li.append(el('span', m.nama));
+      if (m.giliran) {
+        if (m.giliran > 1) tombol(li, '↑', () => kirim('pindah', {id:m.id, posisi:m.giliran-1}));
+        if (m.giliran < urut.length) tombol(li, '↓', () => kirim('pindah', {id:m.id, posisi:m.giliran+1}));
+      }
+      tombol(li, 'Atur nomor', () => {
+        const p = prompt('Nomor giliran untuk ' + m.nama, m.giliran || urut.length+1);
+        if (p) kirim('pindah', {id:m.id, posisi:p});
+      });
+      if (m.giliran) tombol(li, 'Batalkan', () => confirm('Batalkan giliran ' + m.nama + '?') && kirim('batal', {id:m.id}));
+      tombol(li, 'Edit', () => {
+        const nama = prompt('Ubah nama', m.nama);
+        if (nama) kirim('edit', {id:m.id, nama});
+      });
+      tombol(li, 'Hapus', () => confirm('Hapus ' + m.nama + '?') && kirim('hapus', {id:m.id}));
+      return li;
+    }));
+    if (!list.length) $(id).append(el('li', id === 'urutan' ? 'Belum ada yang mendapat giliran.' : 'Tidak ada nama.'));
+  }
+  $('ringkas').textContent = data.anggota.length
+    ? `${urut.length} dari ${data.anggota.length} anggota sudah mendapat giliran`
+    : 'Belum ada anggota';
+  $('maju').value = urut.length / (data.anggota.length || 1);
+  $('riwayat').replaceChildren(...data.riwayat.map(r => {
+    const li = el('li');
+    li.append(el('span', `${r.aksi}: ${r.nama}${r.giliran ? ' (giliran ' + r.giliran + ')' : ''}`),
+      el('small', new Date(r.waktu).toLocaleString('id-ID')));
+    return li;
+  }));
+}
+
+function segarkanRoda() {
+  const belum = data.anggota.filter(m => !m.giliran);
+  $('roda').style.transition = 'none';
+  $('roda').style.transform = 'none'; rot = 0;
+  gambar(belum);
+  $('roda').offsetHeight;
+  $('roda').style.transition = '';
+}
+
+async function muat() {
+  if (sibuk) return;
+  try {
+    const j = await (await fetch(API)).json();
+    if (sibuk) return;
+    const berubah = JSON.stringify(j.data) !== JSON.stringify(data);
+    data = j.data;
+    if (berubah) { tampil(); segarkanRoda(); }
+    if ($('hasil').textContent === 'Memuat data…') $('hasil').textContent = '';
+  } catch { $('hasil').textContent = 'Data gagal dimuat. Periksa URL dan koneksi.'; }
+}
+
+async function kirim(aksi, isi = {}) {
+  if (sibuk) return;
+  sibuk = true; $('spin').disabled = true;
+  try {
+    const j = await (await fetch(API, {method:'POST', body:JSON.stringify({aksi, pin, ...isi})})).json();
+    if (!j.ok) throw new Error(j.error);
+    if (j.pemenang) {
+      segarkanRoda(); gambar(j.calon);
+      $('hasil').textContent = 'Memutar…';
+      const i = j.calon.findIndex(x => x.id === j.pemenang);
+      rot = 1800 + 360 - (i+.5)*360/j.calon.length;
+      $('roda').style.transform = `rotate(${rot}deg)`;
+      await new Promise(r => setTimeout(r, 5200));
+      const w = j.data.anggota.find(x => x.id === j.pemenang);
+      $('hasil').textContent = `${w.nama} mendapat giliran ke-${w.giliran}`;
+      data = j.data; tampil();
+    } else {
+      data = j.data; tampil(); segarkanRoda(); $('hasil').textContent = '';
+    }
+  } catch (e) { alert(e.message || 'Gagal menyimpan.'); }
+  sibuk = false; $('spin').disabled = false;
+}
+
+$('masuk').onclick = () => {
+  if (pin) pin = ''; else pin = prompt('PIN admin') || '';
+  document.body.classList.toggle('admin', !!pin);
+  $('masuk').textContent = pin ? 'Keluar admin' : 'Masuk admin';
+};
+$('spin').onclick = () => kirim('spin');
+$('reset').onclick = () => confirm('Kosongkan semua giliran? Riwayat tetap tersimpan.') && kirim('reset');
+$('form').onsubmit = e => {
+  e.preventDefault();
+  kirim('tambah', {nama:$('nama').value});
+  $('nama').value = '';
+};
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-tab]').forEach(x => {
+    x.setAttribute('aria-pressed', x === b);
+    $(x.dataset.tab).hidden = x !== b;
+  });
+});
+muat(); setInterval(muat, 30000);
+</script>
+</body>
+</html>
