@@ -38,6 +38,10 @@ li b{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;ba
 #form{margin:8px 0}
 small{color:var(--muted)}
 body:not(.admin) .adm{display:none}
+.bahaya{color:#fff;background:#a32032;border-color:#a32032}
+h2{font:400 1.4rem Marcellus,serif}
+li[hidden]{display:none}
+.halaman{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -62,9 +66,18 @@ body:not(.admin) .adm{display:none}
   <ul id="belum"></ul>
 </section>
 <section id="t3" aria-label="Riwayat" hidden><ul id="riwayat"></ul></section>
+<div class="adm">
+  <h2>Kelola data</h2>
+  <div class="row">
+    <button id="backup">Unduh backup</button>
+    <button id="pulih">Pulihkan backup</button>
+    <button id="hapusSemua" class="bahaya">Hapus semua data</button>
+  </div>
+  <input type="file" id="berkas" accept=".json,application/json" hidden>
+</div>
 </main>
 <script>
-const API = 'https://script.google.com/macros/s/AKfycbw03BvHiiLvmRYG8pPnlQZAdiTIOQhxKBtqSFlENDTosLSrLJmU-7yn6mTFcLxBvhzC/exec';
+const API = 'https://script.google.com/macros/s/AKfycbxpKnEI6FY9NeJaIt7zmr2N0lIxoNSdN5byg8r7wKfT5xAgfeM_LkTfQGmkUglUvIUN/exec';
 const $ = id => document.getElementById(id);
 let data = {anggota:[], riwayat:[]}, pin = '', sibuk = false, rot = 0;
 
@@ -129,6 +142,30 @@ function tampil() {
       el('small', new Date(r.waktu).toLocaleString('id-ID')));
     return li;
   }));
+  ['urutan', 'belum', 'riwayat'].forEach(halaman);
+}
+
+const PER = 5, posisi = {}, semua = {};
+
+function halaman(id) {
+  const ul = $(id), items = [...ul.children], total = Math.ceil(items.length / PER);
+  const p = posisi[id] = Math.min(posisi[id] || 0, Math.max(total - 1, 0));
+  items.forEach((li, i) => li.hidden = !semua[id] && Math.floor(i / PER) !== p);
+  let bar = $('hal-' + id);
+  if (!bar) { bar = el('div', '', {id:'hal-' + id, className:'halaman'}); ul.after(bar); }
+  bar.hidden = items.length <= PER;
+  bar.style.display = bar.hidden ? 'none' : '';
+  const btn = (label, fn, disabled) => el('button', label, {type:'button', disabled, onclick:() => {
+    fn(); halaman(id);
+    [...$('hal-' + id).children].find(x => x.textContent === label && !x.disabled)?.focus();
+  }});
+  const toggle = btn(semua[id] ? 'Tampilkan 5 per halaman' : `Tampilkan semua (${items.length})`, () => semua[id] = !semua[id]);
+  bar.replaceChildren(...(semua[id] ? [toggle] : [
+    btn('Sebelumnya', () => posisi[id]--, p === 0),
+    el('small', `Halaman ${p + 1} dari ${total}`),
+    btn('Berikutnya', () => posisi[id]++, p >= total - 1),
+    toggle
+  ]));
 }
 
 function segarkanRoda() {
@@ -153,11 +190,13 @@ async function muat() {
 }
 
 async function kirim(aksi, isi = {}) {
-  if (sibuk) return;
+  if (sibuk) return null;
   sibuk = true; $('spin').disabled = true;
+  let hasil = null;
   try {
     const j = await (await fetch(API, {method:'POST', body:JSON.stringify({aksi, pin, ...isi})})).json();
     if (!j.ok) throw new Error(j.error);
+    hasil = j;
     if (j.pemenang) {
       segarkanRoda(); gambar(j.calon);
       $('hasil').textContent = 'Memutar…';
@@ -173,8 +212,33 @@ async function kirim(aksi, isi = {}) {
     }
   } catch (e) { alert(e.message || 'Gagal menyimpan.'); }
   sibuk = false; $('spin').disabled = false;
+  return hasil;
 }
 
+async function unduh() {
+  const j = await kirim('backup');
+  if (!j) return false;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(j.backup, null, 2)], {type:'application/json'}));
+  el('a', '', {href:url, download:`arisan-backup-${j.backup.dibuat.slice(0,19).replace(/:/g,'-')}.json`}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+$('backup').onclick = unduh;
+$('pulih').onclick = () => $('berkas').click();
+$('berkas').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  let backup;
+  try { backup = JSON.parse(await f.text()); } catch { return alert('File tidak bisa dibaca. Pilih file backup .json.'); }
+  if (!confirm('Semua data sekarang akan diganti dengan isi ' + f.name + '. Lanjutkan?')) return;
+  if (await kirim('restore', {backup})) alert('Data berhasil dipulihkan.');
+};
+$('hapusSemua').onclick = async () => {
+  if (prompt('Semua anggota dan riwayat akan dihapus. Ketik HAPUS untuk melanjutkan.') !== 'HAPUS') return;
+  if (!await unduh()) return;
+  if (await kirim('hapusSemua')) alert('Semua data dihapus. Cek folder unduhan untuk file backup.');
+};
 $('masuk').onclick = () => {
   if (pin) pin = ''; else pin = prompt('PIN admin') || '';
   document.body.classList.toggle('admin', !!pin);
